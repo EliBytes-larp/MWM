@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=mwm
+Comment=Minimal Window Manager
+Exec=mwm
+Type=Application
+DesktopNames=X-mwm
