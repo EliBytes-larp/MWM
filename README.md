@@ -67,6 +67,6 @@ edit `config.hpp`, run `make`, restart `mwm`. that's literally it.
 
 ## files
 
-* `mwm.cpp` - the whole wm (core, layout, input, EWMH, bar started around 12 file but i spent about 3 months making it into 2 simple files)
+* `mwm.cpp` - the whole wm (core, layout, input, EWMH, bar etc... started around 12 file but i spent about 3 months making it into 2 simple files)
 
 * `config.hpp` - the stuff you're actually supposed to edit to rice your desktop for extra opsec larp
