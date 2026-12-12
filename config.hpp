@@ -5,7 +5,7 @@
 #include <X11/XF86keysym.h>
 
 static const unsigned int borderpx = 2;
-static const unsigned int gapin    = 8;
+static const unsigned int gapin    = 6;
 static const unsigned int gapout   = 4;
 static const int smartgaps         = 1;
 
@@ -17,7 +17,7 @@ static const int barpos          = 1;
 static const int barheight       = 0;
 static const int barpad          = 1;
 static const int barlineheight   = 1;
-static const char barfont[]      = "JetBrainsMono Nerd Font:size=10";
+static const char barfont[]      = " ";
 static const char col_bar_bg[]   = "#32302f";
 static const char col_bar_fg[]   = "#ebdbb2";
 static const char col_bar_selbg[]= "#fabd2f";
@@ -25,7 +25,7 @@ static const char col_bar_selfg[]= "#282828";
 static const char col_bar_line[] = "#fabd2f";
 
 static const int nworkspaces = 9;
-static const char *tags[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"}; // bar labels, one per workspace
+static const char *tags[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
 static const int movepx      = 32;
 static const double resizestep = 0.08;
 static const double floatfrac  = 0.40;
@@ -37,7 +37,7 @@ static const int cascadeStepX = 24;
 static const int cascadeStepY = 24;
 
 static const char *termcmd    = "xterm";
-static const char *menucmd    = "dmenu_run -i -fn 'JetBrainsMono Nerd Font:size=10' -nb '#1d2021' -nf '#d5c4a4' -sb '#d79921' -sf '#282828' -p ' Search:'";
+static const char *menucmd    = "dmenu_run";
 static const char *volup      = "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+";
 static const char *voldown    = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-";
 static const char *volmute    = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle";
