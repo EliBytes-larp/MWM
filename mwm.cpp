@@ -1,10 +1,33 @@
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/cursorfont.h>
 #include <X11/Xft/Xft.h>
+#include <X11/extensions/Xrandr.h>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <sys/select.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
 
 namespace mwm {
 
@@ -189,7 +212,7 @@ class WM {
     void setupRootCursor();
     void setupRootBackground();
     bool adoptRootPixmap();
-    Pixmap rootPixmapId() const;
+    Pixmap rootPixmapId(Atom prop) const;
     void publishRootPixmap(unsigned long pixel);
     void ensureRootPixmap();
     unsigned long sampleRootPixel();
@@ -266,6 +289,7 @@ class WM {
     Window barWin_[8] = {};
     XftDraw *barDraw_[8] = {};
     XftFont *barFont_ = nullptr;
+    XFontStruct *barCoreFont_ = nullptr;
     XftColor barFgX_ = {};
     XftColor barSelFgX_ = {};
     bool barXft_ = false;
@@ -273,19 +297,18 @@ class WM {
     unsigned long barBg_ = 0;
     unsigned long barFg_ = 0;
     unsigned long barSelBg_ = 0;
+    unsigned long barSelFg_ = 0;
     unsigned long barLine_ = 0;
     bool barOn_ = false;
     bool barTop_ = true;
     int barH_ = 0;
     bool barVisible_ = true;
     char barStatus_[256] = {};
-    int barTickMin_ = -1;
     void setupBar();
     void destroyBar();
     void layoutBars();
     void drawBars();
     void drawBar(int m);
-    void tickBar();
     void readBarStatus();
     void toggleBar();
     Rect barRect(int m) const;
@@ -302,15 +325,6 @@ class WM {
 #include "config.hpp"
 
 }
-
-#include <X11/Xlib.h>
-
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <fcntl.h>
-#include <sys/types.h>
-#include <unistd.h>
 
 namespace mwm {
 namespace internal {
@@ -375,23 +389,16 @@ inline unsigned long allocColorPixel(Display *dpy, Colormap cmap,
     return allocColorPixelRgb(dpy, cmap, parseColor(text));
 }
 
+template <typename Vec>
+inline Client *findByWindow(const Vec &v, Window win) {
+    for (Client *c : v)
+        if (c->win == win)
+            return c;
+    return nullptr;
+}
+
 }
 }
-
-#include <X11/Xutil.h>
-#include <X11/cursorfont.h>
-
-#include <X11/extensions/Xrandr.h>
-
-#include <algorithm>
-#include <csignal>
-#include <cstdio>
-#include <cstdlib>
-
-#include <malloc.h>
-#include <sys/select.h>
-#include <sys/time.h>
-#include <sys/types.h>
 
 namespace mwm {
 using namespace internal;
@@ -409,8 +416,10 @@ static int tagLabel(int i, char *buf, size_t size) {
 }
 
 WM::WM() : workspaces_(static_cast<size_t>(nworkspaces)) {
+#ifdef __GLIBC__
     mallopt(M_ARENA_MAX, 1);
     mallopt(M_TRIM_THRESHOLD, 64 * 1024);
+#endif
     dpy_ = XOpenDisplay(nullptr);
     if (!dpy_) {
         std::fprintf(stderr, "mwm: cannot open display (is X running?)\n");
@@ -480,17 +489,7 @@ void WM::setupRootCursor() {
 }
 
 bool WM::adoptRootPixmap() {
-    Atom at;
-    int fmt = 0;
-    unsigned long nitems = 0, after = 0;
-    unsigned char *data = nullptr;
-    Pixmap ext = None;
-    if (XGetWindowProperty(dpy_, root_, aXRootPMapId, 0, 1, False, XA_PIXMAP,
-                           &at, &fmt, &nitems, &after, &data) == Success &&
-        data && nitems >= 1)
-        ext = static_cast<Pixmap>(reinterpret_cast<long *>(data)[0]);
-    if (data)
-        XFree(data);
+    Pixmap ext = rootPixmapId(aXRootPMapId);
     if (ext == None)
         return false;
     Window r;
@@ -507,13 +506,13 @@ bool WM::adoptRootPixmap() {
     return true;
 }
 
-Pixmap WM::rootPixmapId() const {
+Pixmap WM::rootPixmapId(Atom prop) const {
     Atom at;
     int fmt = 0;
     unsigned long nitems = 0, after = 0;
     unsigned char *data = nullptr;
     Pixmap id = None;
-    if (XGetWindowProperty(dpy_, root_, aXRootPMapId, 0, 1, False, XA_PIXMAP,
+    if (XGetWindowProperty(dpy_, root_, prop, 0, 1, False, XA_PIXMAP,
                            &at, &fmt, &nitems, &after, &data) == Success &&
         data && nitems >= 1)
         id = static_cast<Pixmap>(reinterpret_cast<long *>(data)[0]);
@@ -587,7 +586,7 @@ unsigned long WM::sampleRootPixel() {
 void WM::ensureRootPixmap() {
     if (col_bg[0] == '\0' && ownRootPixmap_ == None)
         return;
-    Pixmap id = rootPixmapId();
+    Pixmap id = rootPixmapId(aXRootPMapId);
     bool missing = id == None;
     if (id != None && id != ownRootPixmap_) {
         if (id == adoptedRootPixmap_) {
@@ -623,22 +622,9 @@ void WM::ensureRootPixmap() {
         if (pixel == 0)
             pixel = lastBgPixel_;
     }
-    if (id == ownRootPixmap_ && pixel == lastBgPixel_) {
-        Atom at;
-        int fmt = 0;
-        unsigned long nitems = 0, after = 0;
-        unsigned char *data = nullptr;
-        Pixmap eset = None;
-        if (XGetWindowProperty(dpy_, root_, aESetRootPMapId, 0, 1, False,
-                               XA_PIXMAP, &at, &fmt, &nitems, &after,
-                               &data) == Success &&
-            data && nitems >= 1)
-            eset = static_cast<Pixmap>(reinterpret_cast<long *>(data)[0]);
-        if (data)
-            XFree(data);
-        if (eset == ownRootPixmap_)
-            return;
-    }
+    if (id == ownRootPixmap_ && pixel == lastBgPixel_ &&
+        rootPixmapId(aESetRootPMapId) == ownRootPixmap_)
+        return;
     publishRootPixmap(pixel);
 }
 
@@ -814,24 +800,15 @@ void WM::clearStaleRefs(Client *c) {
 }
 
 Client *WM::findClient(Window win) const {
-    for (Client *c : clients_)
-        if (c->win == win)
-            return c;
-    return nullptr;
+    return findByWindow(clients_, win);
 }
 
 Client *WM::findDock(Window win) const {
-    for (Client *c : docks_)
-        if (c->win == win)
-            return c;
-    return nullptr;
+    return findByWindow(docks_, win);
 }
 
 Client *WM::findDesktop(Window win) const {
-    for (Client *c : desktops_)
-        if (c->win == win)
-            return c;
-    return nullptr;
+    return findByWindow(desktops_, win);
 }
 
 long WM::windowProperty(Window win, Atom prop, Atom type) const {
@@ -1226,19 +1203,17 @@ void WM::run() {
     XFlush(dpy_);
 
     running_ = true;
-    tickBar();
-    purgeIdlePages();
     while (running_) {
         if (XPending(dpy_) == 0) {
+            // Idle: drop clean file-backed pages, then block with no
+            // timer. Root/bar updates arrive as X events (Expose,
+            // PropertyNotify), so no periodic polling is needed.
+            purgeIdlePages();
             int fd = ConnectionNumber(dpy_);
             fd_set rf;
             FD_ZERO(&rf);
             FD_SET(fd, &rf);
-            struct timeval tv {0, 1000000};
-            if (select(fd + 1, &rf, nullptr, nullptr, &tv) == 0) {
-                tickBar();
-                continue;
-            }
+            select(fd + 1, &rf, nullptr, nullptr, nullptr);
         }
         XEvent ev{};
         XNextEvent(dpy_, &ev);
@@ -1362,8 +1337,6 @@ void WM::run() {
 }
 
 }
-
-#include <algorithm>
 
 namespace mwm {
 
@@ -1699,9 +1672,6 @@ void WM::layout() {
 }
 
 }
-
-#include <algorithm>
-#include <utility>
 
 namespace mwm {
 using namespace internal;
@@ -2383,9 +2353,6 @@ void WM::handleButtonRelease(const XButtonEvent &ev) {
 
 }
 
-#include <algorithm>
-#include <cstring>
-
 namespace mwm {
 
 void WM::setupAtoms() {
@@ -2707,7 +2674,7 @@ void WM::handlePropertyNotify(const XPropertyEvent &ev) {
         return;
     if (ev.window == root_) {
         if (ev.atom == aXRootPMapId || ev.atom == aESetRootPMapId) {
-            Pixmap id = rootPixmapId();
+            Pixmap id = rootPixmapId(aXRootPMapId);
             if (id == None) {
                 ensureRootPixmap();
             } else if (id != ownRootPixmap_) {
@@ -2826,18 +2793,22 @@ void WM::handlePropertyNotify(const XPropertyEvent &ev) {
 
 }
 
-#include <X11/Xatom.h>
-#include <X11/Xutil.h>
-
-#include <malloc.h>
-#include <sys/mman.h>
-#include <algorithm>
-#include <cstdio>
-#include <cstring>
-#include <ctime>
-
 namespace mwm {
 using namespace internal;
+
+// A blank barfont means "no named font": setupBar uses an Xlib core
+// font there, which never initializes fontconfig/freetype in this
+// process (far lower idle RSS). XftFontOpenXlfd cannot be used for
+// that: libXft matches XLFDs through fontconfig internally. Any real
+// pattern keeps the full Xft/fontconfig behaviour in loadFont.
+static bool blankFontName(const char *name) {
+    if (!name)
+        return true;
+    for (const char *p = name; *p; ++p)
+        if (*p != ' ' && *p != '\t')
+            return false;
+    return true;
+}
 
 static XftFont *loadFont(Display *dpy, int screen, const char *name) {
     const char *pattern = (name && *name) ? name : "monospace:size=10";
@@ -2892,6 +2863,8 @@ static int windowName(Display *dpy, Window win, Atom utf8Atom, char *buf,
 int WM::barTextW(const char *s, int n) const {
     if (!s || n <= 0)
         return 0;
+    if (barCoreFont_)
+        return XTextWidth(barCoreFont_, s, n);
     if (barFont_) {
         XGlyphInfo ext{};
         XftTextExtentsUtf8(dpy_, barFont_,
@@ -2902,6 +2875,8 @@ int WM::barTextW(const char *s, int n) const {
 }
 
 int WM::barLrpad() const {
+    if (barCoreFont_)
+        return barCoreFont_->ascent + barCoreFont_->descent;
     return barFont_ ? barFont_->ascent + barFont_->descent : 0;
 }
 
@@ -2949,11 +2924,18 @@ void WM::setupBar() {
     barBg_ = allocColorPixel(dpy_, cmap, col_bar_bg);
     barFg_ = allocColorPixel(dpy_, cmap, col_bar_fg);
     barSelBg_ = allocColorPixel(dpy_, cmap, col_bar_selbg);
+    barSelFg_ = allocColorPixel(dpy_, cmap, col_bar_selfg);
     barLine_ = allocColorPixel(dpy_, cmap, col_bar_line);
-    barXft_ = loadXftColor(dpy_, vis, cmap, col_bar_fg, &barFgX_) &&
-              loadXftColor(dpy_, vis, cmap, col_bar_selfg, &barSelFgX_);
-    barFont_ = loadFont(dpy_, screen_, barfont);
-    int fh = barFont_ ? barFont_->ascent + barFont_->descent : 14;
+    if (blankFontName(barfont))
+        barCoreFont_ = XLoadQueryFont(dpy_, "fixed");
+    if (!barCoreFont_) {
+        barXft_ = loadXftColor(dpy_, vis, cmap, col_bar_fg, &barFgX_) &&
+                  loadXftColor(dpy_, vis, cmap, col_bar_selfg, &barSelFgX_);
+        barFont_ = loadFont(dpy_, screen_, barfont);
+    }
+    int fh = barFont_ ? barFont_->ascent + barFont_->descent
+             : barCoreFont_ ? barCoreFont_->ascent + barCoreFont_->descent
+                            : 14;
     int pad = std::max(0, barpad);
     barH_ = barheight > 0 ? barheight : fh + 2 * pad;
     if (barH_ < fh)
@@ -2965,6 +2947,8 @@ void WM::setupBar() {
     vals.foreground = barFg_;
     vals.background = barBg_;
     barGC_ = XCreateGC(dpy_, root_, GCForeground | GCBackground, &vals);
+    if (barCoreFont_)
+        XSetFont(dpy_, barGC_, barCoreFont_->fid);
     for (int i = 0; i < 8; ++i)
         barWin_[i] = None;
     readBarStatus();
@@ -2992,6 +2976,10 @@ void WM::destroyBar() {
     if (barFont_) {
         XftFontClose(dpy_, barFont_);
         barFont_ = nullptr;
+    }
+    if (barCoreFont_) {
+        XFreeFont(dpy_, barCoreFont_);
+        barCoreFont_ = nullptr;
     }
     if (barXft_) {
         XftColorFree(dpy_, DefaultVisual(dpy_, screen_),
@@ -3071,9 +3059,10 @@ void WM::layoutBars() {
             XChangeProperty(dpy_, barWin_[m], aNetWmState, XA_ATOM, 32,
                             PropModeReplace,
                             reinterpret_cast<const unsigned char *>(states), 2);
-            barDraw_[m] = XftDrawCreate(dpy_, barWin_[m],
-                                       DefaultVisual(dpy_, screen_),
-                                       DefaultColormap(dpy_, screen_));
+            if (!barCoreFont_)
+                barDraw_[m] = XftDrawCreate(dpy_, barWin_[m],
+                                            DefaultVisual(dpy_, screen_),
+                                            DefaultColormap(dpy_, screen_));
         }
         XMoveResizeWindow(dpy_, barWin_[m], x, y,
                           static_cast<unsigned int>(w),
@@ -3101,7 +3090,7 @@ void WM::layoutBars() {
 
 void WM::drawBar(int m) {
     if (!barOn_ || !barVisible_ || m < 0 || m >= 8 || barWin_[m] == None ||
-        !barGC_ || !barFont_ || !barDraw_[m] || !barXft_)
+        !barGC_ || (!barCoreFont_ && !(barFont_ && barXft_ && barDraw_[m])))
         return;
     const Monitor &mon = monitors_[m];
     int w = barRect(m).w;
@@ -3110,7 +3099,20 @@ void WM::drawBar(int m) {
     int lrpad = barLrpad();
     int lineH = std::min(std::max(0, barlineheight), std::max(0, h - 1));
     int contentH = h - lineH;
-    int base = (contentH + barFont_->ascent - barFont_->descent) / 2;
+    int fontAsc = barFont_ ? barFont_->ascent : barCoreFont_->ascent;
+    int fontDesc = barFont_ ? barFont_->descent : barCoreFont_->descent;
+    int base = (contentH + fontAsc - fontDesc) / 2;
+    auto drawText = [&](int tx, const char *s, int len, bool sel) {
+        if (barCoreFont_) {
+            XSetForeground(dpy_, barGC_, sel ? barSelFg_ : barFg_);
+            XSetBackground(dpy_, barGC_, sel ? barSelBg_ : barBg_);
+            XDrawImageString(dpy_, win, barGC_, tx, base, s, len);
+        } else {
+            XftDrawStringUtf8(barDraw_[m], sel ? &barSelFgX_ : &barFgX_,
+                              barFont_, tx, base,
+                              reinterpret_cast<const FcChar8 *>(s), len);
+        }
+    };
 
     XSetForeground(dpy_, barGC_, barBg_);
     XFillRectangle(dpy_, win, barGC_, 0, 0, static_cast<unsigned int>(w),
@@ -3146,24 +3148,23 @@ void WM::drawBar(int m) {
             XFillRectangle(dpy_, win, barGC_, x, 0,
                            static_cast<unsigned int>(tw), 2);
         }
-        XftColor *tc = sel ? &barSelFgX_ : &barFgX_;
-        XftDrawStringUtf8(barDraw_[m], tc, barFont_, x + lrpad / 2, base,
-                          reinterpret_cast<const FcChar8 *>(tag), len);
+        drawText(x + lrpad / 2, tag, len, sel);
         x += tw;
     }
 
-    const char *sym = "[]=";
+    const char *sym = sym_tiled;
     if (workspaces_[static_cast<size_t>(mon.selws)].monocle)
-        sym = "[M]";
-    else if (c)
-        sym = c->floating ? "><>" : "[]=";
+        sym = sym_monocle;
+    else if (c && c->fullscreen && sym_fullscreen[0] != '\0')
+        sym = sym_fullscreen;
+    else if (c && c->floating)
+        sym = sym_floating;
     int symLen = static_cast<int>(std::strlen(sym));
     int symW = barTextW(sym, symLen) + 8;
     XSetForeground(dpy_, barGC_, barSelBg_);
     XFillRectangle(dpy_, win, barGC_, x, 0, static_cast<unsigned int>(symW),
                    static_cast<unsigned int>(contentH));
-    XftDrawStringUtf8(barDraw_[m], &barSelFgX_, barFont_, x + 4, base,
-                      reinterpret_cast<const FcChar8 *>(sym), symLen);
+    drawText(x + 4, sym, symLen, true);
     x += symW;
 
     if (c) {
@@ -3175,18 +3176,13 @@ void WM::drawBar(int m) {
             while (len > 0 && barTextW(name, len) > avail)
                 --len;
             if (len > 0)
-                XftDrawStringUtf8(barDraw_[m], &barFgX_, barFont_,
-                                  x + lrpad / 2, base,
-                                  reinterpret_cast<const FcChar8 *>(name),
-                                  len);
+                drawText(x + lrpad / 2, name, len, false);
         }
     }
 
     if (statusLen > 0) {
         int sx = std::max(0, w - statusW - lrpad / 2);
-        XftDrawStringUtf8(barDraw_[m], &barFgX_, barFont_, sx, base,
-                          reinterpret_cast<const FcChar8 *>(status),
-                          statusLen);
+        drawText(sx, status, statusLen, false);
     }
 
     if (lineH > 0) {
@@ -3211,34 +3207,30 @@ void WM::readBarStatus() {
     windowName(dpy_, root_, aNetWmName, barStatus_, sizeof(barStatus_));
 }
 
-void WM::tickBar() {
-    ensureRootPixmap();
-    if (!barOn_ || !barVisible_)
-        return;
-    int mins = static_cast<int>(std::time(nullptr) / 60);
-    if (mins == barTickMin_)
-        return;
-    barTickMin_ = mins;
-    purgeIdlePages();
-}
-
 void WM::purgeIdlePages() {
+#ifdef __linux__
     FILE *f = std::fopen("/proc/self/maps", "r");
-    if (!f)
-        return;
-    char line[512];
-    while (std::fgets(line, sizeof(line), f)) {
-        unsigned long lo = 0, hi = 0;
-        char perms[8] = {};
-        if (std::sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) < 3)
-            continue;
-        if (!std::strchr(line, '/') || perms[0] != 'r' || perms[1] != '-' ||
-            perms[2] != 'x' || perms[3] != 'p')
-            continue;
-        madvise(reinterpret_cast<void *>(lo), hi - lo, MADV_DONTNEED);
+    if (f) {
+        char line[512];
+        while (std::fgets(line, sizeof(line), f)) {
+            unsigned long lo = 0, hi = 0;
+            char perms[8] = {};
+            if (std::sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) < 3)
+                continue;
+            // Private executable file mappings only. Read-only data
+            // mappings must not be dropped: RELRO pages hold relocated
+            // pointers and MADV_DONTNEED would restore file contents.
+            if (!std::strchr(line, '/') || perms[0] != 'r' || perms[1] != '-' ||
+                perms[2] != 'x' || perms[3] != 'p')
+                continue;
+            madvise(reinterpret_cast<void *>(lo), hi - lo, MADV_DONTNEED);
+        }
+        std::fclose(f);
     }
-    std::fclose(f);
+#endif
+#ifdef __GLIBC__
     malloc_trim(0);
+#endif
 }
 
 void WM::toggleBar() {

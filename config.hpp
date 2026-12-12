@@ -17,12 +17,21 @@ static const int barpos          = 1;
 static const int barheight       = 0;
 static const int barpad          = 1;
 static const int barlineheight   = 1;
+// blank = built-in core font (no fontconfig startup cost);
+// otherwise a fontconfig pattern, e.g. "monospace:size=10"
 static const char barfont[]      = " ";
 static const char col_bar_bg[]   = "#32302f";
 static const char col_bar_fg[]   = "#ebdbb2";
 static const char col_bar_selbg[]= "#fabd2f";
 static const char col_bar_selfg[]= "#282828";
 static const char col_bar_line[] = "#fabd2f";
+
+// bar layout/mode box labels: edit freely, e.g. "TILE", "~", "[one]"
+static const char sym_tiled[]      = "[]=";
+static const char sym_floating[]   = "><>";
+static const char sym_monocle[]    = "[M]";
+// only used when non-empty; empty keeps the tiled/floating icon
+static const char sym_fullscreen[] = "";
 
 static const int nworkspaces = 9;
 static const char *tags[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};

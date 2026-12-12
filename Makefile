@@ -1,7 +1,7 @@
 CXX      ?= g++
 XFT_CFLAGS := $(shell pkg-config --cflags xft 2>/dev/null)
 XFT_LIBS   := $(shell pkg-config --libs xft 2>/dev/null)
-CXXFLAGS ?= -std=c++17 -Os -fno-exceptions -fno-rtti -Wall -Wextra -pedantic -fno-math-errno -ffunction-sections -fdata-sections -static-libgcc -static-libstdc++
+CXXFLAGS ?= -std=c++17 -Os -fno-exceptions -fno-rtti -Wall -Wextra -pedantic -fno-math-errno -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -static-libgcc -static-libstdc++
 CPPFLAGS ?=
 CPPFLAGS += $(if $(XFT_CFLAGS),$(XFT_CFLAGS),-I/usr/include/freetype2)
 LDLIBS   ?= -lX11 -lXrandr -lXext -Wl,--gc-sections -s -Wl,--as-needed

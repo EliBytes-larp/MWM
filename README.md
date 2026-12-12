@@ -37,7 +37,7 @@ while true; do
 done &
 ```
 
-`barfont` is a fontconfig pattern, so `"monospace:size=10"` or `"JetBrainsMono Nerd Font:size=10"` both work. occupied workspaces get a little rectangle indicator on top of the tag name.
+`barfont` is a fontconfig pattern, so `"monospace:size=10"` or `"JetBrainsMono Nerd Font:size=10"` both work. a blank `barfont` (the default `" "`) instead uses the X server's built-in core font, which avoids initializing fontconfig/freetype at all and keeps idle memory well under 2 MB; set a real pattern if you want a specific font. occupied workspaces get a little rectangle indicator on top of the tag name. the mode box labels are configurable in `config.hpp`: `sym_tiled` (`[]=`), `sym_floating` (`><>`), `sym_monocle` (`[M]`), and optionally `sym_fullscreen` (empty = no special fullscreen label).
 
 ## keys
 
