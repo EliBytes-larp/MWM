@@ -1,6 +1,6 @@
 # mwm
 
-a small X11 tiling wm i built for fun in C++. it's not a dwm fork, dwm just gave me ideas (and honestly a really good bar layout).
+a small X11 tiling wm i built for fun in C++. it's not a fork, dwm just gave me ideas for the layout
 
 it does the normal stuff: tiling, workspaces, gaps, floating windows, fullscreen, monocle, multiple monitors, keyboard resizing, mouse move/resize, EWMH so panels and pagers don't freak out, and a built-in bar.
 
@@ -37,7 +37,7 @@ while true; do
 done &
 ```
 
-`barfont` is a fontconfig pattern, so `"monospace:size=10"` or `"JetBrainsMono Nerd Font:size=10"` both work. occupied workspaces get a little rectangle on top of the tag name.
+`barfont` is a fontconfig pattern, so `"monospace:size=10"` or `"JetBrainsMono Nerd Font:size=10"` both work. occupied workspaces get a little rectangle indicator on top of the tag name.
 
 ## keys
 
