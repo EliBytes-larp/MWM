@@ -17,11 +17,7 @@ static const int barpos = 1;
 static const int barheight = 0;
 static const int barpad = 1;
 static const int barlineheight = 2;
-// Bar font. The default build uses X core fonts only and stays well under
-// 2 MB of RAM: a core name such as "fixed", "6x13", or "10x20" is used
-// as-is, and a fontconfig pattern falls back to "fixed". Build with
-// USE_XFT=1 to render patterns such as the one below through Xft instead
-// (fontconfig costs several MB of RAM).
+
 static const char barfont[] = "JetBrainsMono Nerd Font:style=Bold:size=10";
 static const char col_bar_bg[] = "#181825";
 static const char col_bar_fg[] = "#cdd6f4";
