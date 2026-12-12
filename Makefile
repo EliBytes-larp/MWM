@@ -1,19 +1,13 @@
-CXX      ?= g++
-XFT_CFLAGS := $(shell pkg-config --cflags xft 2>/dev/null)
-XFT_LIBS   := $(shell pkg-config --libs xft 2>/dev/null)
-CXXFLAGS ?= -std=c++17 -Os -fno-exceptions -fno-rtti -Wall -Wextra -pedantic -fno-math-errno -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -static-libgcc -static-libstdc++
-CPPFLAGS ?=
-CPPFLAGS += $(if $(XFT_CFLAGS),$(XFT_CFLAGS),-I/usr/include/freetype2)
-LDLIBS   ?= -lX11 -lXrandr -lXext -Wl,--gc-sections -s -Wl,--as-needed
-LDLIBS   += $(if $(XFT_LIBS),$(XFT_LIBS),-lXft)
+CXX := g++
+CXXFLAGS ?= -std=c++17 -O2 -fno-exceptions -fno-rtti -Wall -Wextra -pedantic -fno-math-errno -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
+LDFLAGS ?= -Wl,--gc-sections -Wl,--as-needed -s
+LDLIBS ?= -lX11 -lXrandr
 
-PREFIX  ?= /usr/local
+PREFIX ?= /usr/local
+DATADIR ?= $(PREFIX)/share
 DESTDIR ?=
 
-TARGET  := mwm
-SRCS    := mwm.cpp
-OBJS    := $(SRCS:.cpp=.o)
-HDRS    := config.hpp
+TARGET := mwm
 
 .PHONY: all build install uninstall clean
 
@@ -21,21 +15,21 @@ all: $(TARGET)
 
 build: all
 
-$(TARGET): $(OBJS)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJS) $(LDLIBS)
+$(TARGET): mwm.o
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ mwm.o $(LDLIBS)
 
-%.o: %.cpp $(HDRS)
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -c $< -o $@
+mwm.o: mwm.cpp config.hpp
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 install: $(TARGET)
 	mkdir -p $(DESTDIR)$(PREFIX)/bin
 	install -m755 $(TARGET) $(DESTDIR)$(PREFIX)/bin/mwm
-	mkdir -p $(DESTDIR)/usr/share/xsessions
-	install -m644 mwm.desktop $(DESTDIR)/usr/share/xsessions/mwm.desktop
+	mkdir -p $(DESTDIR)$(DATADIR)/xsessions
+	install -m644 mwm.desktop $(DESTDIR)$(DATADIR)/xsessions/mwm.desktop
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/mwm
-	rm -f $(DESTDIR)/usr/share/xsessions/mwm.desktop
+	rm -f $(DESTDIR)$(DATADIR)/xsessions/mwm.desktop
 
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -f mwm.o $(TARGET)
