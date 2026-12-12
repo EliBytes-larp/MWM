@@ -10,33 +10,38 @@ static const unsigned int gapout = 4;
 static const int smartgaps = 1;
 
 static const char col_unfocus[] = "#585b70";
-static const char col_focus[] = "#cba6f7";
+static const char col_focus[] = "#89b4fa";
 static const char col_bg[] = "#1e1e2e";
 
 static const int barpos = 1;
 static const int barheight = 0;
 static const int barpad = 1;
 static const int barlineheight = 2;
+// Bar font. The default build uses X core fonts only and stays well under
+// 2 MB of RAM: a core name such as "fixed", "6x13", or "10x20" is used
+// as-is, and a fontconfig pattern falls back to "fixed". Build with
+// USE_XFT=1 to render patterns such as the one below through Xft instead
+// (fontconfig costs several MB of RAM).
 static const char barfont[] = "JetBrainsMono Nerd Font:style=Bold:size=10";
 static const char col_bar_bg[] = "#181825";
 static const char col_bar_fg[] = "#cdd6f4";
-static const char col_bar_selbg[] = "#cba6f7";
+static const char col_bar_selbg[] = "#89b4fa";
 static const char col_bar_selfg[] = "#1e1e2e";
-static const char col_bar_line[] = "#89b4fa";
+static const char col_bar_line[] = "#74c7ec";
 
 static const char sym_tiled[] = "[#]";
 static const char sym_floating[] = "[~]";
 static const char sym_monocle[] = "[=]";
 
 static const int nworkspaces = 9;
-static const char *tags[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
+static const char *tags[] = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"};
 static const int movepx = 32;
 static const double resizestep = 0.08;
 static const double floatfrac = 0.40;
 static const int minsize = 1;
 
 static const char *termcmd = "xterm";
-static const char *menucmd = "dmenu_run";
+static const char *menucmd = "dmenu_run -i -fn 'JetBrainsMono Nerd Font:style=Bold:size=10' -nb '#181825' -nf '#cdd6f4' -sb '#89b4fa' -sf '#1e1e2e' -p 'Search:'";
 static const char *volup = "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+";
 static const char *voldown = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-";
 static const char *volmute = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle";

@@ -84,6 +84,7 @@ struct Client {
     bool floating = false;
     bool fullscreen = false;
     bool mapped = false;
+    bool clientHidden = false;
     int x = 0;
     int y = 0;
     int w = 100;
@@ -153,11 +154,13 @@ class WM {
     Atom aStateFullscreen = None;
     Atom aStateFocused = None;
     Atom aStateAbove = None;
+    Atom aStateHidden = None;
     Atom aCloseWindow = None;
     Atom aUtf8 = None;
     Atom aDeleteWindow = None;
     Atom aProtocols = None;
     Atom aTransientFor = None;
+    Atom aWmState = None;
     Atom aMotifHints = None;
 
     Cursor cursorDefault_ = None;
@@ -265,6 +268,7 @@ class WM {
     void cycleFocus();
     void closeClient(Client *c);
     Client *directionalNeighbour(Client *from, Direction dir) const;
+    Client *monocleNeighbour(Client *from, Direction dir) const;
     void focusDirection(Direction dir);
     void swapDirection(Direction dir);
     void moveWindow(Direction dir);
@@ -303,7 +307,11 @@ class WM {
 
 #include "config.hpp"
 
+static bool xBadAccess = false;
+
 static int xErrorHandler(Display *, XErrorEvent *event) {
+    if (event->error_code == BadAccess)
+        xBadAccess = true;
     std::fprintf(stderr, "mwm: X error %d (resource 0x%lx)\n",
                  static_cast<int>(event->error_code),
                  static_cast<unsigned long>(event->resourceid));
@@ -477,6 +485,16 @@ static int windowText(Display *dpy, Window win, Atom utf8, char *buf, int size) 
     return textProp(dpy, win, XA_WM_NAME, buf, size);
 }
 
+static int utf8Boundary(const char *s, int len) {
+    while (len > 0) {
+        unsigned char c = static_cast<unsigned char>(s[len]);
+        if ((c & 0xc0) != 0x80)
+            break;
+        --len;
+    }
+    return len;
+}
+
 static void sendConfigureNotify(Display *dpy, Client *c) {
     XConfigureEvent ce{};
     ce.type = ConfigureNotify;
@@ -531,7 +549,8 @@ WM::~WM() {
             XDeleteProperty(dpy_, root_, a);
     for (Client *c : clients_) {
         XSetWindowBorderWidth(dpy_, c->win, 0);
-        XMapWindow(dpy_, c->win);
+        if (!c->clientHidden)
+            XMapWindow(dpy_, c->win);
     }
     XSetInputFocus(dpy_, root_, RevertToPointerRoot, CurrentTime);
     XUngrabKey(dpy_, AnyKey, AnyModifier, root_);
@@ -582,8 +601,10 @@ void WM::setupAtoms() {
     aStateFullscreen = atom("_NET_WM_STATE_FULLSCREEN");
     aStateFocused = atom("_NET_WM_STATE_FOCUSED");
     aStateAbove = atom("_NET_WM_STATE_ABOVE");
+    aStateHidden = atom("_NET_WM_STATE_HIDDEN");
     aCloseWindow = atom("_NET_CLOSE_WINDOW");
     aUtf8 = atom("UTF8_STRING");
+    aWmState = atom("WM_STATE");
     aDeleteWindow = atom("WM_DELETE_WINDOW");
     aProtocols = atom("WM_PROTOCOLS");
     aTransientFor = XA_WM_TRANSIENT_FOR;
@@ -591,6 +612,12 @@ void WM::setupAtoms() {
     XSelectInput(dpy_, root_,
                  SubstructureRedirectMask | SubstructureNotifyMask |
                      PropertyChangeMask | ButtonPressMask | ExposureMask);
+    XSync(dpy_, False);
+    if (xBadAccess) {
+        std::fprintf(stderr, "mwm: another window manager is already running\n");
+        std::exit(1);
+    }
+    xBadAccess = false;
 }
 
 void WM::setupCheckWindow() {
@@ -830,6 +857,12 @@ void WM::mapClient(Client *c) {
 void WM::hideClient(Client *c) {
     if (!c || !c->mapped)
         return;
+    XWindowAttributes attr{};
+    if (!XGetWindowAttributes(dpy_, c->win, &attr) ||
+        attr.map_state != IsViewable) {
+        c->mapped = false;
+        return;
+    }
     ++c->pendingUnmaps;
     c->mapped = false;
     XUnmapWindow(dpy_, c->win);
@@ -837,6 +870,7 @@ void WM::hideClient(Client *c) {
 
 void WM::manage(Window win) {
     if (Client *c = findClient(win)) {
+        c->clientHidden = false;
         if (visibleOn(c, c->monitor))
             mapClient(c);
         layout();
@@ -1346,7 +1380,8 @@ void WM::layout() {
                 applyRect(c, mon.geom);
             else if (c->floating)
                 configureFloating(c);
-            mapClient(c);
+            if (!c->clientHidden)
+                mapClient(c);
         }
         for (Client *c : clients_)
             if (visibleOn(c, m) && c->fullscreen)
@@ -1650,10 +1685,36 @@ Client *WM::directionalNeighbour(Client *from, Direction dir) const {
     return best;
 }
 
+Client *WM::monocleNeighbour(Client *from, Direction dir) const {
+    if (!from || from->floating || from->fullscreen || from->workspace < 0 ||
+        from->workspace >= static_cast<int>(workspaces_.size()))
+        return nullptr;
+    const Workspace &ws = workspaces_[static_cast<size_t>(from->workspace)];
+    if (!ws.monocle)
+        return nullptr;
+    int idx = tiledIndex(from);
+    int size = static_cast<int>(ws.tiled.size());
+    if (idx < 0 || size < 2)
+        return nullptr;
+    int step = (dir == Direction::Right || dir == Direction::Down) ? 1 : -1;
+    for (int k = 1; k < size; ++k) {
+        int pos = (idx + step * k) % size;
+        if (pos < 0)
+            pos += size;
+        Client *cand = ws.tiled[static_cast<size_t>(pos)];
+        if (cand->monitor == from->monitor && !cand->fullscreen)
+            return cand;
+    }
+    return nullptr;
+}
+
 void WM::focusDirection(Direction dir) {
     if (!focused_)
         return;
-    if (Client *n = directionalNeighbour(focused_, dir))
+    Client *n = directionalNeighbour(focused_, dir);
+    if (!n)
+        n = monocleNeighbour(focused_, dir);
+    if (n)
         setFocus(n, true);
 }
 
@@ -1699,6 +1760,8 @@ void WM::swapDirection(Direction dir) {
         return;
     }
     Client *b = directionalNeighbour(a, dir);
+    if (!b)
+        b = monocleNeighbour(a, dir);
     if (!b || b->fullscreen)
         return;
     if (!b->floating) {
@@ -1982,7 +2045,8 @@ void WM::updateSupported() {
         aActiveWindow, aWorkarea, aCurrentDesktop, aNumberOfDesktops,
         aDesktopNames, aWmName, aWmDesktop, aWmStrut, aWmStrutPartial,
         aWindowType, aTypeDock, aTypeDesktop, aTypeDialog, aState,
-        aStateFullscreen, aStateFocused, aStateAbove, aCloseWindow};
+        aStateFullscreen, aStateFocused, aStateAbove, aStateHidden,
+        aCloseWindow};
     XChangeProperty(dpy_, root_, aSupported, XA_ATOM, 32, PropModeReplace,
                     reinterpret_cast<const unsigned char *>(supported),
                     static_cast<int>(sizeof(supported) / sizeof(supported[0])));
@@ -2099,7 +2163,7 @@ void WM::readStrut(Client *c) {
 void WM::updateNetState(Client *c) {
     if (!c)
         return;
-    Atom states[3];
+    Atom states[4];
     int n = 0;
     if (c->fullscreen)
         states[n++] = aStateFullscreen;
@@ -2107,6 +2171,8 @@ void WM::updateNetState(Client *c) {
         states[n++] = aStateFocused;
     if (c->floating && !c->fullscreen)
         states[n++] = aStateAbove;
+    if (c->clientHidden)
+        states[n++] = aStateHidden;
     XChangeProperty(dpy_, c->win, aState, XA_ATOM, 32, PropModeReplace,
                     reinterpret_cast<const unsigned char *>(states), n);
 }
@@ -2135,6 +2201,9 @@ void WM::handleClientMessage(const XClientMessageEvent &ev) {
         if (c) {
             if (c->workspace != curWs())
                 switchWorkspace(c->workspace);
+            c->clientHidden = false;
+            if (visibleOn(c, c->monitor))
+                mapClient(c);
             setFocus(c, true);
         }
         return;
@@ -2162,6 +2231,17 @@ void WM::handleClientMessage(const XClientMessageEvent &ev) {
                 bool want = action == 2 ? !c->fullscreen : action == 1;
                 if (want != c->fullscreen)
                     toggleFullscreen(c);
+            }
+            if (ev.data.l[i] == static_cast<long>(aStateHidden)) {
+                bool want = action == 2 ? !c->clientHidden : action == 1;
+                if (want != c->clientHidden) {
+                    c->clientHidden = want;
+                    if (want)
+                        hideClient(c);
+                    else if (visibleOn(c, c->monitor))
+                        mapClient(c);
+                    updateNetState(c);
+                }
             }
         }
     }
@@ -2201,10 +2281,30 @@ void WM::handlePropertyNotify(const XPropertyEvent &ev) {
     Client *c = findClient(ev.window);
     if (!c)
         return;
+    if (ev.atom == aWmState) {
+        long v = propLong(dpy_, c->win, aWmState, XA_CARDINAL);
+        if (v == 0 || v == 3)
+            c->clientHidden = true;
+        else if (v == 1)
+            c->clientHidden = false;
+        if (!c->clientHidden && visibleOn(c, c->monitor))
+            mapClient(c);
+        return;
+    }
     if (ev.atom == aState) {
         bool has = propHasAtom(dpy_, c->win, aState, aStateFullscreen);
-        if (has != c->fullscreen)
+        if (has != c->fullscreen) {
             toggleFullscreen(c);
+            return;
+        }
+        bool hasHidden = propHasAtom(dpy_, c->win, aState, aStateHidden);
+        if (hasHidden != c->clientHidden) {
+            c->clientHidden = hasHidden;
+            if (hasHidden)
+                hideClient(c);
+            else if (visibleOn(c, c->monitor))
+                mapClient(c);
+        }
         return;
     }
     if (ev.atom == aTransientFor) {
@@ -2263,8 +2363,6 @@ void WM::handlePropertyNotify(const XPropertyEvent &ev) {
 int WM::barTextW(const char *s, int n) const {
     if (!s || n <= 0)
         return 0;
-    if (barFont_)
-        return XTextWidth(barFont_, s, n);
 #ifdef USE_XFT
     if (barXftFont_) {
         XGlyphInfo ext{};
@@ -2273,6 +2371,8 @@ int WM::barTextW(const char *s, int n) const {
         return ext.xOff;
     }
 #endif
+    if (barFont_)
+        return XTextWidth(barFont_, s, n);
     return n * 8;
 }
 
@@ -2353,14 +2453,19 @@ void WM::setupBar() {
 #endif
     if (!blank && !pattern)
         barFont_ = XLoadQueryFont(dpy_, barfont);
+    bool haveFont = barFont_ != nullptr;
+#ifdef USE_XFT
+    haveFont = haveFont || barXftFont_ != nullptr;
+#endif
     static const char *fallbacks[] = {
         "fixed",
         "-misc-fixed-medium-r-normal--13-120-75-75-C-70-iso8859-1",
         "6x13"};
     for (const char *name : fallbacks) {
-        if (barFont_)
+        if (haveFont)
             break;
         barFont_ = XLoadQueryFont(dpy_, name);
+        haveFont = barFont_ != nullptr;
     }
 #ifdef USE_XFT
     if (!barXftFont_ && !barFont_) {
@@ -2570,7 +2675,6 @@ void WM::drawBar(int m) {
     Client *c = workspaceFocus(mon.selws);
     const char *status = barStatus_[0] ? barStatus_ : "mwm";
     int statusLen = static_cast<int>(std::strlen(status));
-    int statusW = barTextW(status, statusLen);
     int x = 0;
     for (int i = 0; i < nworkspaces; ++i) {
         char tag[128];
@@ -2609,6 +2713,11 @@ void WM::drawBar(int m) {
                    static_cast<unsigned int>(contentH));
     drawText(x + 4, sym, symLen, true);
     x += symW;
+    int statusMaxW = std::max(0, w - x - lrpad);
+    while (statusLen > 0 && barTextW(status, statusLen) > statusMaxW)
+        --statusLen;
+    statusLen = utf8Boundary(status, statusLen);
+    int statusW = barTextW(status, statusLen);
     if (c && c->title[0]) {
         int avail = w - x - statusW - lrpad;
         if (avail > 0) {
@@ -2618,6 +2727,7 @@ void WM::drawBar(int m) {
                 len = std::min(len, avail / spaceW + 1);
             while (len > 0 && barTextW(c->title, len) > avail)
                 --len;
+            len = utf8Boundary(c->title, len);
             if (len > 0)
                 drawText(x + lrpad / 2, c->title, len, false);
         }
@@ -2709,6 +2819,7 @@ void WM::run() {
             if (isBarWindow(win))
                 break;
             if (Client *c = findClient(win)) {
+                c->clientHidden = false;
                 if (visibleOn(c, c->monitor))
                     mapClient(c);
             } else if (findDock(win)) {
@@ -2739,7 +2850,8 @@ void WM::run() {
                     --c->pendingUnmaps;
                     break;
                 }
-                unmanage(c);
+                c->mapped = false;
+                c->clientHidden = true;
             } else if (Client *d = findDock(win)) {
                 unmanage(d);
             } else if (Client *x = findDesktop(win)) {
