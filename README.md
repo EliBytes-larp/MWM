@@ -69,3 +69,6 @@ edit `config.hpp`, run `make`, restart `mwm`. that's literally it.
 
 * `mwm.cpp` - the whole wm (core, layout, input, EWMH, bar)
 * `config.hpp` - the stuff you're actually supposed to edit
+
+Mirror also at:
+>https://codeberg.org/EliBytes/MWM<
