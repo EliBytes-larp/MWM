@@ -396,6 +396,18 @@ inline unsigned long allocColorPixel(Display *dpy, Colormap cmap,
 namespace mwm {
 using namespace internal;
 
+static int tagLabel(int i, char *buf, size_t size) {
+    if (!buf || size == 0)
+        return 0;
+    const int count = static_cast<int>(sizeof(tags) / sizeof(tags[0]));
+    if (i >= 0 && i < count && tags[i])
+        std::snprintf(buf, size, "%s", tags[i]);
+    else
+        std::snprintf(buf, size, "%d", i + 1);
+    buf[size - 1] = '\0';
+    return static_cast<int>(std::strlen(buf));
+}
+
 WM::WM() : workspaces_(static_cast<size_t>(nworkspaces)) {
     mallopt(M_ARENA_MAX, 1);
     mallopt(M_TRIM_THRESHOLD, 64 * 1024);
@@ -2473,15 +2485,15 @@ void WM::updateDesktopProperties() {
                     PropModeReplace,
                     reinterpret_cast<const unsigned char *>(&cur), 1);
 
-    char names[64];
+    char names[1024];
     int len = 0;
-    for (int i = 1; i <= nworkspaces && len < 62; ++i) {
-        if (i < 10) {
-            names[len++] = static_cast<char>('0' + i);
-        } else {
-            names[len++] = static_cast<char>('0' + i / 10);
-            names[len++] = static_cast<char>('0' + i % 10);
-        }
+    for (int i = 0; i < nworkspaces; ++i) {
+        char tag[128];
+        int tl = tagLabel(i, tag, sizeof(tag));
+        if (len + tl + 1 > static_cast<int>(sizeof(names)))
+            break;
+        std::memcpy(names + len, tag, static_cast<size_t>(tl));
+        len += tl;
         names[len++] = '\0';
     }
     XChangeProperty(dpy_, root_, aNetDesktopNames, aUTF8String, 8,
@@ -2894,8 +2906,8 @@ int WM::barLrpad() const {
 }
 
 int WM::barTagWidth(int i) const {
-    char tag[16];
-    std::snprintf(tag, sizeof(tag), "%d", i + 1);
+    char tag[128];
+    tagLabel(i, tag, sizeof(tag));
     return barTextW(tag, static_cast<int>(std::strlen(tag))) + barLrpad();
 }
 
@@ -3113,9 +3125,8 @@ void WM::drawBar(int m) {
 
     int x = 0;
     for (int i = 0; i < nworkspaces; ++i) {
-        char tag[16];
-        std::snprintf(tag, sizeof(tag), "%d", i + 1);
-        int len = static_cast<int>(std::strlen(tag));
+        char tag[128];
+        int len = tagLabel(i, tag, sizeof(tag));
         int tw = barTagWidth(i);
         bool sel = mon.selws == i;
         bool occ = false;
