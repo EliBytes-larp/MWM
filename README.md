@@ -71,4 +71,4 @@ edit `config.hpp`, run `make`, restart `mwm`. that's literally it.
 * `config.hpp` - the stuff you're actually supposed to edit
 
 Mirror also at:
->https://codeberg.org/EliBytes/MWM<
+>https://codeberg.org/EliBytes/MWM
