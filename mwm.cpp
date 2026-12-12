@@ -1,4 +1,3 @@
-
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -1205,9 +1204,6 @@ void WM::run() {
     running_ = true;
     while (running_) {
         if (XPending(dpy_) == 0) {
-            // Idle: drop clean file-backed pages, then block with no
-            // timer. Root/bar updates arrive as X events (Expose,
-            // PropertyNotify), so no periodic polling is needed.
             purgeIdlePages();
             int fd = ConnectionNumber(dpy_);
             fd_set rf;
@@ -2796,11 +2792,6 @@ void WM::handlePropertyNotify(const XPropertyEvent &ev) {
 namespace mwm {
 using namespace internal;
 
-// A blank barfont means "no named font": setupBar uses an Xlib core
-// font there, which never initializes fontconfig/freetype in this
-// process (far lower idle RSS). XftFontOpenXlfd cannot be used for
-// that: libXft matches XLFDs through fontconfig internally. Any real
-// pattern keeps the full Xft/fontconfig behaviour in loadFont.
 static bool blankFontName(const char *name) {
     if (!name)
         return true;
@@ -3217,9 +3208,6 @@ void WM::purgeIdlePages() {
             char perms[8] = {};
             if (std::sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) < 3)
                 continue;
-            // Private executable file mappings only. Read-only data
-            // mappings must not be dropped: RELRO pages hold relocated
-            // pointers and MADV_DONTNEED would restore file contents.
             if (!std::strchr(line, '/') || perms[0] != 'r' || perms[1] != '-' ||
                 perms[2] != 'x' || perms[3] != 'p')
                 continue;
