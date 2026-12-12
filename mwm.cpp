@@ -3,6 +3,9 @@
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 #include <X11/extensions/Xrandr.h>
+#ifdef USE_XFT
+#include <X11/Xft/Xft.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -191,6 +194,13 @@ class WM {
     Window barWin_[8] = {};
     GC barGC_ = nullptr;
     XFontStruct *barFont_ = nullptr;
+#ifdef USE_XFT
+    XftDraw *barDraw_[8] = {};
+    XftFont *barXftFont_ = nullptr;
+    XftColor barFgX_ = {};
+    XftColor barSelFgX_ = {};
+    bool barXft_ = false;
+#endif
     unsigned long barBg_ = 0;
     unsigned long barFg_ = 0;
     unsigned long barSelBg_ = 0;
@@ -2255,10 +2265,24 @@ int WM::barTextW(const char *s, int n) const {
         return 0;
     if (barFont_)
         return XTextWidth(barFont_, s, n);
+#ifdef USE_XFT
+    if (barXftFont_) {
+        XGlyphInfo ext{};
+        XftTextExtentsUtf8(dpy_, barXftFont_,
+                           reinterpret_cast<const FcChar8 *>(s), n, &ext);
+        return ext.xOff;
+    }
+#endif
     return n * 8;
 }
 
-int WM::barLrpad() const { return barFont_ ? barFont_->ascent + barFont_->descent : 0; }
+int WM::barLrpad() const {
+#ifdef USE_XFT
+    if (barXftFont_)
+        return barXftFont_->ascent + barXftFont_->descent;
+#endif
+    return barFont_ ? barFont_->ascent + barFont_->descent : 0;
+}
 
 int WM::barTagWidth(int i) const {
     char tag[128];
@@ -2308,7 +2332,26 @@ void WM::setupBar() {
     for (const char *p = barfont; *p; ++p)
         if (*p != ' ' && *p != '\t')
             blank = false;
-    if (!blank)
+    bool pattern = !blank && (std::strchr(barfont, ':') != nullptr ||
+                              std::strchr(barfont, ' ') != nullptr);
+#ifdef USE_XFT
+    if (pattern) {
+        barXftFont_ = XftFontOpenName(dpy_, screen_, barfont);
+        if (!barXftFont_)
+            barXftFont_ = XftFontOpenName(dpy_, screen_, "monospace:size=10");
+        if (barXftFont_) {
+            Visual *vis = DefaultVisual(dpy_, screen_);
+            barXft_ = XftColorAllocName(dpy_, vis, cmap, col_bar_fg, &barFgX_) != 0 &&
+                      XftColorAllocName(dpy_, vis, cmap, col_bar_selfg,
+                                        &barSelFgX_) != 0;
+            if (!barXft_) {
+                XftFontClose(dpy_, barXftFont_);
+                barXftFont_ = nullptr;
+            }
+        }
+    }
+#endif
+    if (!blank && !pattern)
         barFont_ = XLoadQueryFont(dpy_, barfont);
     static const char *fallbacks[] = {
         "fixed",
@@ -2319,11 +2362,20 @@ void WM::setupBar() {
             break;
         barFont_ = XLoadQueryFont(dpy_, name);
     }
+#ifdef USE_XFT
+    if (!barXftFont_ && !barFont_) {
+        barOn_ = false;
+        return;
+    }
+    int fh = barXftFont_ ? barXftFont_->ascent + barXftFont_->descent
+                         : barFont_->ascent + barFont_->descent;
+#else
     if (!barFont_) {
         barOn_ = false;
         return;
     }
     int fh = barFont_->ascent + barFont_->descent;
+#endif
     int pad = std::max(0, barpad);
     barH_ = barheight > 0 ? barheight : fh + 2 * pad;
     if (barH_ < fh)
@@ -2335,7 +2387,8 @@ void WM::setupBar() {
     vals.foreground = barFg_;
     vals.background = barBg_;
     barGC_ = XCreateGC(dpy_, root_, GCForeground | GCBackground, &vals);
-    XSetFont(dpy_, barGC_, barFont_->fid);
+    if (barFont_)
+        XSetFont(dpy_, barGC_, barFont_->fid);
     for (int i = 0; i < 8; ++i)
         barWin_[i] = None;
     readBarStatus();
@@ -2347,6 +2400,12 @@ void WM::destroyBar() {
     if (!dpy_)
         return;
     for (int i = 0; i < 8; ++i) {
+#ifdef USE_XFT
+        if (barDraw_[i]) {
+            XftDrawDestroy(barDraw_[i]);
+            barDraw_[i] = nullptr;
+        }
+#endif
         if (barWin_[i] != None) {
             XDestroyWindow(dpy_, barWin_[i]);
             barWin_[i] = None;
@@ -2360,6 +2419,19 @@ void WM::destroyBar() {
         XFreeFont(dpy_, barFont_);
         barFont_ = nullptr;
     }
+#ifdef USE_XFT
+    if (barXft_) {
+        XftColorFree(dpy_, DefaultVisual(dpy_, screen_),
+                     DefaultColormap(dpy_, screen_), &barFgX_);
+        XftColorFree(dpy_, DefaultVisual(dpy_, screen_),
+                     DefaultColormap(dpy_, screen_), &barSelFgX_);
+        barXft_ = false;
+    }
+    if (barXftFont_) {
+        XftFontClose(dpy_, barXftFont_);
+        barXftFont_ = nullptr;
+    }
+#endif
 }
 
 void WM::updateBarStrut(int m) {
@@ -2417,6 +2489,12 @@ void WM::layoutBars() {
             XChangeProperty(dpy_, barWin_[m], aState, XA_ATOM, 32,
                             PropModeReplace,
                             reinterpret_cast<const unsigned char *>(states), 2);
+#ifdef USE_XFT
+            if (barXftFont_)
+                barDraw_[m] =
+                    XftDrawCreate(dpy_, barWin_[m], DefaultVisual(dpy_, screen_),
+                                  DefaultColormap(dpy_, screen_));
+#endif
         }
         XMoveResizeWindow(dpy_, barWin_[m], br.x, br.y,
                           static_cast<unsigned int>(br.w),
@@ -2431,6 +2509,12 @@ void WM::layoutBars() {
     }
     for (int m = n; m < 8; ++m) {
         if (barWin_[m] != None) {
+#ifdef USE_XFT
+            if (barDraw_[m]) {
+                XftDrawDestroy(barDraw_[m]);
+                barDraw_[m] = nullptr;
+            }
+#endif
             XDestroyWindow(dpy_, barWin_[m]);
             barWin_[m] = None;
         }
@@ -2440,8 +2524,15 @@ void WM::layoutBars() {
 
 void WM::drawBar(int m) {
     if (!barOn_ || !barVisible_ || m < 0 || m >= 8 || barWin_[m] == None ||
-        !barGC_ || !barFont_)
+        !barGC_)
         return;
+#ifdef USE_XFT
+    if (!barFont_ && (!barXftFont_ || !barDraw_[m]))
+        return;
+#else
+    if (!barFont_)
+        return;
+#endif
     const Monitor &mon = monitors_[m];
     Rect br = barRect(m);
     int w = br.w;
@@ -2450,10 +2541,25 @@ void WM::drawBar(int m) {
     int lrpad = barLrpad();
     int lineH = std::min(std::max(0, barlineheight), std::max(0, h - 1));
     int contentH = h - lineH;
-    int base = (contentH + barFont_->ascent - barFont_->descent) / 2;
+#ifdef USE_XFT
+    int fontAsc = barXftFont_ ? barXftFont_->ascent : barFont_->ascent;
+    int fontDesc = barXftFont_ ? barXftFont_->descent : barFont_->descent;
+#else
+    int fontAsc = barFont_->ascent;
+    int fontDesc = barFont_->descent;
+#endif
+    int base = (contentH + fontAsc - fontDesc) / 2;
     auto drawText = [&](int tx, const char *s, int len, bool sel) {
         if (len <= 0)
             return;
+#ifdef USE_XFT
+        if (barXftFont_) {
+            XftDrawStringUtf8(barDraw_[m], sel ? &barSelFgX_ : &barFgX_,
+                              barXftFont_, tx, base,
+                              reinterpret_cast<const FcChar8 *>(s), len);
+            return;
+        }
+#endif
         XSetForeground(dpy_, barGC_, sel ? barSelFg_ : barFg_);
         XSetBackground(dpy_, barGC_, sel ? barSelBg_ : barBg_);
         XDrawImageString(dpy_, win, barGC_, tx, base, s, len);
@@ -2647,6 +2753,12 @@ void WM::run() {
                 break;
             int bm = barMonitor(win);
             if (bm >= 0) {
+#ifdef USE_XFT
+                if (barDraw_[bm]) {
+                    XftDrawDestroy(barDraw_[bm]);
+                    barDraw_[bm] = nullptr;
+                }
+#endif
                 barWin_[bm] = None;
                 layoutBars();
                 break;

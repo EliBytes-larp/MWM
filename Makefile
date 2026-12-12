@@ -2,6 +2,12 @@ CXX := g++
 CXXFLAGS ?= -std=c++17 -O2 -fno-exceptions -fno-rtti -Wall -Wextra -pedantic -fno-math-errno -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables
 LDFLAGS ?= -Wl,--gc-sections -Wl,--as-needed -s
 LDLIBS ?= -lX11 -lXrandr
+USE_XFT ?= 1
+
+ifeq ($(USE_XFT),1)
+CPPFLAGS += -DUSE_XFT -I/usr/include/freetype2
+LDLIBS += -lXft
+endif
 
 PREFIX ?= /usr/local
 DATADIR ?= $(PREFIX)/share
@@ -19,7 +25,7 @@ $(TARGET): mwm.o
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ mwm.o $(LDLIBS)
 
 mwm.o: mwm.cpp config.hpp
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -c $< -o $@
 
 install: $(TARGET)
 	mkdir -p $(DESTDIR)$(PREFIX)/bin

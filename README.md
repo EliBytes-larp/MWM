@@ -6,14 +6,14 @@ it does the normal stuff: tiling, workspaces, gaps, floating windows, fullscreen
 
 ## build
 
-only `libX11` and `libXrandr` (plus a C++ compiler and libc). no Xft, no fontconfig, no freetype, no pkg-config dance, so it builds the same on glibc and musl:
+`libX11` and `libXrandr`, plus `libXft` for fontconfig-pattern bar fonts (the default). build with `USE_XFT=0` for a lean core-fonts-only build that needs nothing beyond `libX11`/`libXrandr`. both build the same on glibc and musl:
 
 ```sh
 make
 make install
 ```
 
-the binary is a few hundred KB stripped and sits well under 2 MB of RAM at idle.
+the binary is a few hundred KB stripped. the `USE_XFT=0` build sits well under 2 MB of RAM at idle; the Xft build trades some memory for fontconfig fonts.
 
 ## run
 
@@ -39,7 +39,7 @@ while true; do
 done &
 ```
 
-the bar font is configurable with `barfont` in `config.hpp`. it is an X core font name (XLFD), e.g. `"fixed"`, `"6x13"`, `"10x20"`, or `"-misc-fixed-medium-r-normal--13-120-75-75-C-70-iso8859-1"` — not a fontconfig pattern. an empty value or a name the server cannot load falls back to `"fixed"`. because only core fonts are used, there is no fontconfig/freetype init at all, which is a big part of staying small and fast.
+the bar font is configurable with `barfont` in `config.hpp`, defaulting to `"JetBrainsMono Nerd Font:style=Bold"`. a fontconfig pattern (anything with a space or a `:`) is rendered through Xft when built with Xft (the default); a core font name (XLFD) such as `"fixed"`, `"6x13"`, or `"-misc-fixed-medium-r-normal--13-120-75-75-C-70-iso8859-1"` is used as-is in both builds. an empty value, or a name that cannot be loaded, falls back to `"fixed"`. build with `USE_XFT=0` to skip fontconfig/freetype entirely and stay well under 2 MB of RAM at idle.
 
 ## colors
 

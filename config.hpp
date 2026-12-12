@@ -17,11 +17,7 @@ static const int barpos = 1;
 static const int barheight = 0;
 static const int barpad = 1;
 static const int barlineheight = 2;
-// Bar font is an X core font name (XLFD), for example "fixed", "6x13",
-// "10x20", or "-misc-fixed-medium-r-normal--13-120-75-75-C-70-iso8859-1".
-// It is not a fontconfig pattern. An empty value, or a name the server
-// cannot load, falls back to "fixed".
-static const char barfont[] = "fixed";
+static const char barfont[] = "JetBrainsMono Nerd Font:style=Bold:size=10";
 static const char col_bar_bg[] = "#181825";
 static const char col_bar_fg[] = "#cdd6f4";
 static const char col_bar_selbg[] = "#cba6f7";
